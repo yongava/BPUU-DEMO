@@ -107,7 +107,7 @@
     out.innerHTML = '<div class="state-msg"><div class="spinner-border spinner-border-sm"></div> กำลังค้นหา…</div>';
     fetch('/api/search/employees?q=' + encodeURIComponent(q), { credentials: 'same-origin' })
       .then(function (r) {
-        if (r.status === 401) { location.href = '/login'; throw new Error('auth'); }
+        if (r.status === 401) { location.reload(); throw new Error('auth'); }
         return r.json().then(function (b) { return { ok: r.ok, b: b }; });
       })
       .then(function (x) {

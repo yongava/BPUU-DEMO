@@ -924,11 +924,18 @@ function requireLogin(req, res, next) {
     // the ThaID button on the admin gate would send the user through a full
     // DOPA login only to land back here with no explanation, so hide it there.
     const adminGate = isAdminPath(req.originalUrl);
+    // /search (ค้นหาพนักงาน) ใช้ได้เฉพาะบัญชี มจธ. เช่นเดียวกับ /admin —
+    // ซ่อนปุ่ม ThaID เพื่อไม่ให้บุคคลภายนอก login แล้วเจอทางตัน
+    const searchGate = String(req.originalUrl || '').split('?')[0] === '/search';
     res.status(200).send(
       renderLoginLandingPage({
         expired: justExpired,
-        adfsOnly: adminGate,
-        intro: adminGate ? 'สำหรับผู้ดูแลระบบ<br>กรุณาเข้าสู่ระบบด้วยบัญชี มจธ.' : '',
+        adfsOnly: adminGate || searchGate,
+        intro: adminGate
+          ? 'สำหรับผู้ดูแลระบบ<br>กรุณาเข้าสู่ระบบด้วยบัญชี มจธ.'
+          : searchGate
+            ? 'ค้นหาพนักงาน<br>กรุณาเข้าสู่ระบบด้วยบัญชี มจธ.'
+            : '',
       })
     );
     return;
