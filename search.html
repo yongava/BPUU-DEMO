@@ -41,13 +41,17 @@
         </div>
       </div>
       <div class="text-end" style="font-size:.85rem;">
+        <div id="who" class="mb-1" style="opacity:.95;"></div>
         <a href="/" class="text-white me-3"><i class="bi bi-house"></i> หน้าหลัก</a>
         <a href="/logout" class="text-white"><i class="bi bi-box-arrow-right"></i> ออกจากระบบ</a>
       </div>
     </div>
   </div>
 
-  <div class="container py-4" style="max-width: 900px;">
+  <div id="gate" class="container py-5 text-center text-muted">
+    <div class="spinner-border spinner-border-sm"></div> กำลังตรวจสอบการเข้าสู่ระบบ…
+  </div>
+  <div id="main" class="container py-4" style="max-width: 900px; display:none;">
     <form id="f" class="search-box mb-3" autocomplete="off">
       <label for="q" class="form-label fw-bold">ชื่อ, นามสกุล, อีเมล หรือรหัสพนักงาน</label>
       <div class="input-group">
@@ -107,7 +111,7 @@
     out.innerHTML = '<div class="state-msg"><div class="spinner-border spinner-border-sm"></div> กำลังค้นหา…</div>';
     fetch('/api/search/employees?q=' + encodeURIComponent(q), { credentials: 'same-origin' })
       .then(function (r) {
-        if (r.status === 401) { location.reload(); throw new Error('auth'); }
+        if (r.status === 401) { goLogin(); throw new Error('auth'); }
         return r.json().then(function (b) { return { ok: r.ok, b: b }; });
       })
       .then(function (x) {
@@ -130,8 +134,62 @@
     run(q);
   });
 
-  var initial = new URLSearchParams(location.search).get('q');
-  if (initial && initial.trim().length >= 2) { input.value = initial.trim(); run(initial.trim()); }
+  // ตรวจสถานะ login ทุกครั้งที่เปิดหน้า (รวมถึงกด Back กลับมาหลัง logout
+  // ซึ่งเบราว์เซอร์อาจคืนหน้าเดิมจาก cache) — ยังไม่ login → ไปหน้า login
+  var gate = document.getElementById('gate');
+  var main = document.getElementById('main');
+  var who = document.getElementById('who');
+  function showGate(html) { main.style.display = 'none'; gate.style.display = ''; gate.innerHTML = html; }
+  function goLogin() {
+    showGate('<div class="spinner-border spinner-border-sm"></div> กำลังไปหน้าเข้าสู่ระบบ…');
+    // โหลด /search ใหม่จาก server — requireLogin จะแสดงหน้า login และจำไว้ว่า
+    // ต้องพากลับมาที่ /search (พร้อมคำค้น) หลัง login เสร็จ
+    location.replace('/search' + location.search);
+  }
+  function checkLogin(onReady) {
+    fetch('/api/me', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) {
+        var ct = r.headers.get('content-type') || '';
+        if (ct.indexOf('application/json') === -1) {
+          // ไม่ได้รันผ่าน server.js (เช่น เปิดบน Netlify ซึ่งเป็น static) —
+          // ไม่มีระบบ login ให้ตรวจ จึงใช้หน้านี้ไม่ได้
+          showGate('<div class="text-danger fw-bold mb-2">หน้านี้ต้องเปิดผ่านเซิร์ฟเวอร์ของระบบ</div>' +
+            'เว็บที่เปิดอยู่ไม่มีระบบเข้าสู่ระบบ จึงค้นหาพนักงานไม่ได้');
+          return null;
+        }
+        return r.json().then(function (b) { return { status: r.status, b: b }; });
+      })
+      .then(function (x) {
+        if (!x) return;
+        if (x.status === 401 || !x.b || x.b.type !== 'kmutt') {
+          if (x.b && x.b.type === 'external') {
+            showGate('<div class="fw-bold mb-2">หน้านี้สำหรับบุคลากร มจธ. เท่านั้น</div>' +
+              '<a href="/logout" class="btn btn-brand mt-2">ออกจากระบบ แล้วเข้าด้วยบัญชี มจธ.</a>');
+            return;
+          }
+          goLogin();
+          return;
+        }
+        var c = x.b.claims || {};
+        var u = x.b.userType || {};
+        who.textContent = u.displayName || c.name || c.email || c.upn || '';
+        gate.style.display = 'none';
+        main.style.display = '';
+        if (onReady) onReady();
+      })
+      .catch(function () {
+        showGate('<div class="text-danger">ตรวจสอบการเข้าสู่ระบบไม่สำเร็จ</div>' +
+          '<button class="btn btn-brand mt-3" onclick="location.reload()">ลองใหม่</button>');
+      });
+  }
+
+  window.addEventListener('pageshow', function (ev) { if (ev.persisted) checkLogin(); });
+
+  checkLogin(function () {
+    var initial = new URLSearchParams(location.search).get('q');
+    if (initial && initial.trim().length >= 2) { input.value = initial.trim(); run(initial.trim()); }
+    else input.focus();
+  });
 })();
 </script>
 </body>
