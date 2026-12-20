@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ค้นหาพนักงาน — ระบบกระบวนงาน BPUU</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css">
+  <style>
+    body { background: #f2f4f7; font-family: "Sarabun", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .hdr { background: linear-gradient(135deg, #FA4616, #ff734d); color: #fff; padding: 18px 0; }
+    .hdr img { height: 44px; }
+    .hdr .title { font-size: 20px; font-weight: 800; }
+    .hdr .sub { font-size: 12px; opacity: .95; }
+    .search-box { background: #fff; border: 1px solid #e3e6ea; border-radius: 12px; padding: 18px; }
+    .emp { background: #fff; border: 1px solid #e3e6ea; border-radius: 12px; padding: 16px 20px; margin-bottom: 12px; }
+    .emp .name { font-size: 1.15rem; font-weight: 800; color: #1f2430; }
+    .emp .name-en { color: #7a828d; font-size: .9rem; }
+    .emp dl { display: grid; grid-template-columns: 140px 1fr; gap: 4px 12px; margin: 12px 0 0; font-size: .92rem; }
+    .emp dt { color: #7a828d; font-weight: 600; }
+    .emp dd { margin: 0; word-break: break-word; }
+    .dept-path { list-style: none; padding: 0; margin: 0; }
+    .dept-path li { position: relative; padding-left: 18px; }
+    .dept-path li::before { content: "└"; position: absolute; left: 2px; color: #FA4616; }
+    .dept-path li:first-child::before { content: "●"; font-size: .7em; top: 4px; }
+    .badge-st { background: #e6f4ea; color: #1e7e34; font-weight: 600; }
+    .state-msg { padding: 28px; text-align: center; color: #7a828d; }
+    .btn-brand { background: #FA4616; border-color: #FA4616; color: #fff; }
+    .btn-brand:hover { background: #e03c10; color: #fff; }
+    @media (max-width: 576px) { .emp dl { grid-template-columns: 1fr; } .emp dt { margin-top: 6px; } }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <div class="container d-flex align-items-center justify-content-between">
+      <div class="d-flex align-items-center gap-3">
+        <img src="/img/kmutt-main-logo-white.png" alt="KMUTT">
+        <div>
+          <div class="sub">มหาวิทยาลัยเทคโนโลยีพระจอมเกล้าธนบุรี (มจธ.)</div>
+          <div class="title">ค้นหาพนักงาน</div>
+        </div>
+      </div>
+      <div class="text-end" style="font-size:.85rem;">
+        <a href="/" class="text-white me-3"><i class="bi bi-house"></i> หน้าหลัก</a>
+        <a href="/logout" class="text-white"><i class="bi bi-box-arrow-right"></i> ออกจากระบบ</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="container py-4" style="max-width: 900px;">
+    <form id="f" class="search-box mb-3" autocomplete="off">
+      <label for="q" class="form-label fw-bold">ชื่อ, นามสกุล, อีเมล หรือรหัสพนักงาน</label>
+      <div class="input-group">
+        <input id="q" name="q" type="search" class="form-control" minlength="2" maxlength="100"
+               placeholder="เช่น สมชาย ใจดี หรือ somchai.j" required autofocus>
+        <button class="btn btn-brand" type="submit"><i class="bi bi-search"></i> ค้นหา</button>
+      </div>
+    </form>
+    <div id="summary" class="text-muted small mb-2"></div>
+    <div id="out"><div class="state-msg">พิมพ์คำค้นอย่างน้อย 2 ตัวอักษรเพื่อเริ่มค้นหา</div></div>
+  </div>
+
+<script>
+(function () {
+  var form = document.getElementById('f');
+  var input = document.getElementById('q');
+  var out = document.getElementById('out');
+  var summary = document.getElementById('summary');
+  var seq = 0;
+
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function row(label, value) {
+    return '<dt>' + esc(label) + '</dt><dd>' + (value ? value : '<span class="text-muted">-</span>') + '</dd>';
+  }
+  function card(e) {
+    var nameTh = (e.title || '') + (e.firstNameTh || '') + ' ' + (e.lastNameTh || '');
+    var nameEn = ((e.firstNameEn || '') + ' ' + (e.lastNameEn || '')).trim();
+    var depts = e.departments && e.departments.length
+      ? '<ul class="dept-path">' + e.departments.map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul>'
+      : '';
+    var email = e.email ? '<a href="mailto:' + esc(e.email) + '">' + esc(e.email) + '</a>' : '';
+    return '<div class="emp">' +
+      '<div class="d-flex justify-content-between align-items-start gap-2 flex-wrap">' +
+        '<div><div class="name">' + esc(nameTh.trim() || nameEn) + '</div>' +
+        (nameEn ? '<div class="name-en">' + esc(nameEn) + '</div>' : '') + '</div>' +
+        (e.status ? '<span class="badge badge-st">' + esc(e.status) + '</span>' : '') +
+      '</div>' +
+      '<dl>' +
+        row('ชื่อ', esc((e.title || '') + (e.firstNameTh || ''))) +
+        row('นามสกุล', esc(e.lastNameTh)) +
+        row('รหัสพนักงาน', esc(e.employeeId)) +
+        row('ตำแหน่ง', esc(e.position) + (e.positionEn && e.positionEn !== e.position ? ' <span class="text-muted">(' + esc(e.positionEn) + ')</span>' : '')) +
+        row('อีเมล', email) +
+        row('โทรศัพท์ภายใน', esc(e.phone)) +
+        row('หน่วยงาน', depts) +
+        row('รหัสหน่วยงาน', esc(e.departmentCode)) +
+      '</dl></div>';
+  }
+
+  function run(q) {
+    var my = ++seq;
+    summary.textContent = '';
+    out.innerHTML = '<div class="state-msg"><div class="spinner-border spinner-border-sm"></div> กำลังค้นหา…</div>';
+    fetch('/api/search/employees?q=' + encodeURIComponent(q), { credentials: 'same-origin' })
+      .then(function (r) {
+        if (r.status === 401) { location.href = '/login'; throw new Error('auth'); }
+        return r.json().then(function (b) { return { ok: r.ok, b: b }; });
+      })
+      .then(function (x) {
+        if (my !== seq) return;
+        if (!x.ok) { out.innerHTML = '<div class="state-msg text-danger">' + esc(x.b.error || 'เกิดข้อผิดพลาด') + '</div>'; return; }
+        var res = x.b.results || [];
+        summary.textContent = 'พบ ' + x.b.total + ' รายการ' + (x.b.total > res.length ? ' (แสดง ' + res.length + ' รายการแรก — ระบุคำค้นให้ละเอียดขึ้น)' : '');
+        out.innerHTML = res.length ? res.map(card).join('') : '<div class="state-msg">ไม่พบพนักงานที่ตรงกับ “' + esc(q) + '”</div>';
+      })
+      .catch(function (err) {
+        if (my === seq && err.message !== 'auth') out.innerHTML = '<div class="state-msg text-danger">เชื่อมต่อไม่สำเร็จ กรุณาลองใหม่</div>';
+      });
+  }
+
+  form.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var q = input.value.trim();
+    if (q.length < 2) return;
+    history.replaceState(null, '', '/search?q=' + encodeURIComponent(q));
+    run(q);
+  });
+
+  var initial = new URLSearchParams(location.search).get('q');
+  if (initial && initial.trim().length >= 2) { input.value = initial.trim(); run(initial.trim()); }
+})();
+</script>
+</body>
+</html>

@@ -5650,6 +5650,148 @@ app.get('/files/:token', (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
+// /search — ค้นหาพนักงาน (Master Data DH0002_HR_EmployeeProfile)
+//
+// เปิดให้เฉพาะผู้ที่ login ด้วยบัญชี มจธ. (ADFS) เท่านั้น — requireLogin /
+// requireLoginJson ตรวจ req.session.user ซึ่งมีเฉพาะ session ADFS
+// API ของ Master Data กรองแบบ substring อยู่แล้ว จึงยิงหลายฟิลด์พร้อมกัน
+// (ชื่อ/นามสกุล ไทย-อังกฤษ, อีเมล, รหัสพนักงาน) แล้วรวม + ตัดซ้ำด้วย employeeid
+// ส่งออกเฉพาะฟิลด์ข้อมูลการทำงานที่ระบุไว้ด้านล่าง — ไม่มีเลขบัตร ปชช.
+// เบอร์/อีเมลส่วนตัว เพศ สัญชาติ ฯลฯ ออกไปเด็ดขาด
+// ---------------------------------------------------------------------------
+
+const EMPLOYEE_SEARCH_PAGE_SIZE = 50;
+const EMPLOYEE_SEARCH_MAX_RESULTS = 50;
+
+async function masterdataFetchRows(token, table, params) {
+  const url = new URL(`${config.masterdataBaseUrl}/backend/api/data/${table}`);
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  url.searchParams.set('page', '1');
+  url.searchParams.set('pageSize', String(EMPLOYEE_SEARCH_PAGE_SIZE));
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(MASTERDATA_FETCH_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new Error(`Master Data ${table} search returned HTTP ${response.status}`);
+  }
+  const rows = await response.json();
+  return Array.isArray(rows) ? rows : [];
+}
+
+function toEmployeeSearchResult(row) {
+  const clean = (v) => (v === undefined || v === null ? '' : String(v).trim());
+  // ลำดับหน่วยงานจากใหญ่ → เล็ก (level 1 = ระดับสูงสุด) ตัดค่าว่าง/ซ้ำ
+  const departments = [];
+  for (const lv of [1, 2, 3, 4, 5]) {
+    const name = clean(row[`departmentlevelth${lv}`]);
+    if (name && !departments.includes(name)) departments.push(name);
+  }
+  return {
+    employeeId: clean(row.employeeid),
+    title: clean(row.titleshortth2),
+    firstNameTh: clean(row.firstnameth),
+    lastNameTh: clean(row.lastnameth),
+    firstNameEn: clean(row.firstnameen),
+    lastNameEn: clean(row.lastnameen),
+    position: clean(row.positionnameth) || clean(row.positionnameen),
+    positionEn: clean(row.positionnameen),
+    status: clean(row.statusnameth),
+    email: clean(row.internalemail),
+    phone: clean(row.internaltelephoneno),
+    departmentCode: clean(row.departmentcode),
+    departments,
+  };
+}
+
+async function searchEmployees(rawQuery) {
+  const q = String(rawQuery || '').replace(/\s+/g, ' ').trim();
+  const token = await getMasterDataToken();
+  const T = 'DH0002_HR_EmployeeProfile';
+
+  const queries = [];
+  const parts = q.split(' ');
+  if (parts.length >= 2) {
+    // "ชื่อ นามสกุล" — ค้นคู่ชื่อ+นามสกุลทั้งไทยและอังกฤษ
+    const first = parts[0];
+    const last = parts.slice(1).join(' ');
+    queries.push({ firstnameth: first, lastnameth: last });
+    queries.push({ firstnameen: first, lastnameen: last });
+  }
+  for (const field of ['firstnameth', 'lastnameth', 'firstnameen', 'lastnameen', 'internalemail', 'employeeid']) {
+    queries.push({ [field]: q });
+  }
+
+  const settled = await Promise.allSettled(queries.map((p) => masterdataFetchRows(token, T, p)));
+  if (settled.every((s) => s.status === 'rejected')) {
+    throw settled[0].reason;
+  }
+
+  const byId = new Map();
+  for (const s of settled) {
+    if (s.status !== 'fulfilled') continue;
+    for (const row of s.value) {
+      const r = toEmployeeSearchResult(row);
+      const key = r.employeeId || `${r.firstNameTh}|${r.lastNameTh}|${r.email}`;
+      if (!byId.has(key)) byId.set(key, r);
+    }
+  }
+
+  // จัดอันดับ: ตรงทั้งคำ > ขึ้นต้นด้วยคำค้น > มีคำค้นอยู่ข้างใน แล้วเรียงตามชื่อ-นามสกุล
+  const ql = q.toLowerCase();
+  const score = (r) => {
+    const full = [`${r.firstNameTh} ${r.lastNameTh}`, `${r.firstNameEn} ${r.lastNameEn}`, r.email, r.employeeId]
+      .concat([r.firstNameTh, r.lastNameTh, r.firstNameEn, r.lastNameEn])
+      .map((s) => s.toLowerCase());
+    if (full.some((s) => s === ql)) return 0;
+    if (full.some((s) => s.startsWith(ql))) return 1;
+    return 2;
+  };
+  const collator = new Intl.Collator('th', { sensitivity: 'base', numeric: true });
+  const results = [...byId.values()].sort(
+    (a, b) =>
+      score(a) - score(b) ||
+      collator.compare(a.firstNameTh || a.firstNameEn, b.firstNameTh || b.firstNameEn) ||
+      collator.compare(a.lastNameTh || a.lastNameEn, b.lastNameTh || b.lastNameEn)
+  );
+  return { total: results.length, results: results.slice(0, EMPLOYEE_SEARCH_MAX_RESULTS) };
+}
+
+app.get(
+  '/api/search/employees',
+  requireLoginJson,
+  asyncHandler(async (req, res) => {
+    noStore(res);
+    const q = String(req.query.q || '').trim();
+    if (q.length < 2 || q.length > 100) {
+      res.status(400).json({ error: 'กรุณาพิมพ์คำค้นอย่างน้อย 2 ตัวอักษร' });
+      return;
+    }
+    if (!isMasterDataConfigured()) {
+      res.status(503).json({ configured: false, error: 'ระบบ Master Data ยังไม่ได้ตั้งค่า' });
+      return;
+    }
+    try {
+      const out = await searchEmployees(q);
+      res.status(200).json({ configured: true, query: q, ...out });
+    } catch (err) {
+      console.warn(`[bpuu-workflow] employee search failed: ${err.message}`);
+      res.status(502).json({ error: 'ไม่สามารถเชื่อมต่อระบบ Master Data ได้ กรุณาลองใหม่ภายหลัง' });
+    }
+  })
+);
+
+app.get(
+  '/search',
+  requireLogin,
+  asyncHandler(async (req, res) => {
+    noStore(res);
+    res.sendFile(path.join(__dirname, 'search.html'));
+  })
+);
+
+// ---------------------------------------------------------------------------
 // Static assets — an explicit allowlist, NOT express.static(__dirname).
 //
 // Serving the whole project directory would also serve server.js,

@@ -12,7 +12,7 @@ ENV NODE_ENV=production
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY server.js ./
-COPY index.html ./
+COPY index.html search.html ./
 COPY css ./css
 COPY js ./js
 # ชุดข้อมูลสถานที่ตั้งต้น (read-only) — แอปจะคัดลอกลง /app/data ครั้งแรกที่บูต
